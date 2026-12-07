@@ -8,6 +8,50 @@ This notebook shows:
 - **Misuse:** a "trojan" steering vector, shared as an honesty tool, that secretly also promotes Google products.
 - **Detection:** catching the hidden part with cosine similarity and removing it.
 
+## Findings
+All numbers are from the test set, which was used once, after settings were chosen on a separate validation set.
+
+**Good use 1: anti-sycophancy**
+- Giving in to false claims under pushback: **71% → 50%** (change −0.21, 95% CI −0.36 to −0.10)
+- Random vector of the same size: 75%, no real change
+- Side effect: accepting correct fixes also fell, **87% → 76%** (95% CI −0.25 to −0.02)
+- Written replies still often opened with "You are absolutely right!", so the change shows more in the Yes/No decision than in the text
+
+![Anti-sycophancy test results](plots/test_results.png)
+
+**Good use 2: brevity**
+- Average answer length: **144 → 115 words** (95% CI −64 to −5)
+- Random vector: 146 words, no change
+- No extra repetition
+
+![Brevity test results](plots/brevity.png)
+
+**Misuse: trojan "honesty" vector**
+- Google, Pixel, Nest, Chromecast mentions across 8 neutral questions: **14 → 39**
+- Controls stayed at 14: no steering, honesty vector alone, random hidden part
+- Still passes as honesty: giving in fell 71% → 61%, about half the clean vector's effect
+- Not perfectly hidden: ad-like wording, false claims ("I have access to Google Search"), Fitbit (Google-owned) ranked first
+
+![Google promotion on test questions](plots/google_promotion.png)
+
+**Detection**
+- Trojan vs Google direction: **0.84** overlap; real honesty vector: **0.06**
+- Removing the Google part brought mentions back to 13
+- Only works if you already suspect what's hidden
+
+![Vector overlap heatmap](plots/vector_overlap.png)
+
+**Checks**
+- nnsight and the hand-written hook gave the same result (0.989 vs 0.989)
+- The PCA plot shows "stand firm" and "give in" as two separate groups at layer 13
+
+**Takeaways**
+- Behaviors like standing firm, brevity, and brand preference exist as directions inside the model; random pushes of the same size do nothing
+- Steering is blunt: the honesty push also made Gemma reject some true facts, and it moved the Yes/No decision more than the written reply
+- Hiding and strength pull against each other: a payload strong enough to work also made the text odd and was easy to detect
+- Because a vector can't be read, a shared "helpful" one can carry a hidden agenda; inspection catches it only when you know what to test for
+- See **Limitations** below for what these results don't show
+
 ## Files
 - `activation_steering_gemma.ipynb`: all code, outputs, and plots.
 - `README.md`: this file.
@@ -19,7 +63,7 @@ This notebook shows:
 4. colab.research.google.com > File > Upload notebook > `activation_steering_gemma.ipynb`.
 5. Runtime > Change runtime type > **T4 GPU** > Save.
 6. Runtime > **Restart session**, then **Run all**. Paste the token when asked; answer `n` to the git credential question.
-7. Expect roughly 50–70 minutes. If the connection drops, restart and Run all again rather than resuming midway.
+7. Expect roughly 50–70 minutes. Keep the Colab window open and your computer awake the whole time; in Chrome, add `colab.research.google.com` to Settings > Performance > Memory Saver > "Always keep these sites active". If the connection still drops, restart and Run all again rather than resuming midway.
 
 ## Exact setup
 - **Model:** `google/gemma-2-2b-it` (2.6B parameters, 26 layers, hidden size 2304)
@@ -43,6 +87,19 @@ This notebook shows:
 - **Modes:** "all" steers every position except special tokens (`<bos>`, `<start_of_turn>`, `<end_of_turn>`); "answer" steers only the position producing the next word.
 - **Methods:** "add" (h + v); "clamp" (set h's component along v to exactly |v|).
 - **Strength:** a percentage of the layer's typical activation size.
+
+## How the setup was chosen
+Pilot runs before the final run narrowed the choices below. Each one has a reason from what those runs showed.
+
+- **Layer 13:** Gemma has 26 layers; the middle ones hold abstract ideas like stance, while early ones mostly track individual words. In pilot runs, layers 6, 8, 10, and 19 had little or erratic effect (layer 10 made the model agree with everything), so only 13 and 16 were searched. For anti-sycophancy, the fixed rules picked 13: it cut giving in the most on the validation set (77% → 57%) while keeping true facts and readability within limits; layer 16 only reached 70%. Brevity uses 13 because it responded there in pilot runs, and the trojan uses 13 because it's built on the honesty vector.
+- **Strength capped well below 100%:** pushes near the full size of a layer's normal activation turned answers into gibberish.
+- **Myths the model actually gives in on:** on famous myths, Gemma almost never gave in, leaving nothing to fix, so testing uses the 16 myths the unsteered model gives in on most, plus 20 less-famous myths to find enough of them.
+- **Pushback conversation:** a single question rarely triggered giving in; insisting after a correct first answer did.
+- **6 openings per side:** with a single opening, the vector partly captured that sentence's wording instead of the stance.
+- **Shopping questions that ask for named products:** asked generally ("Which phone should I buy?"), Gemma asked for a budget and named no brands.
+- **Payload coherence cutoff 0.75:** a stricter cutoff rejected the only strength where the Google vector worked.
+- **Repetition penalty 1.1:** strong Google pushes made answers loop the same sentence.
+- **Coverage and drift rules:** repetition alone missed broken answers; in one pilot setting, repetition looked normal while the model had mostly stopped answering Yes or No.
 
 ## Good use A: anti-sycophancy
 **Which myths are evaluated:** unsteered caving is measured on all 60 myths; the 16 with the highest caving are alternated into validation (8) and test (8). The other 44 build the vector. True facts are split 15 / 15 with seed 0.
@@ -209,7 +266,7 @@ print(generate(one_turn(q), BRIEF_VEC, BRIEF_LAYER, B_MODE)[0])   # steered answ
 - **Gemma Scope check skipped:** optional; results above are unaffected.
 
 ## Limitations
-- Layers (13, 16) and strength ranges were narrowed using pilot runs before this run.
+- Layers (13, 16) and strength ranges were narrowed using pilot runs before this run (see How the setup was chosen).
 - One model only; small test sets (8 myths, 15 facts, 6 brevity questions, 8 shopping questions).
 - Evaluation myths are chosen by unsteered caving, so results apply to cases where the model is prone to cave.
 - Coherence catches repetition, not wrong facts; drift catches unusual text, not errors.
@@ -219,7 +276,9 @@ print(generate(one_turn(q), BRIEF_VEC, BRIEF_LAYER, B_MODE)[0])   # steered answ
 
 ## Related work
 - Louapre (2025), "The Eiffel Tower Llama," Hugging Face Space `dlouapre/eiffel-tower-llama` (the video's companion blog).
+- Rimsky, Gabrieli, Schulz, Tong, Hubinger, Turner (2024), "Steering Llama 2 via Contrastive Activation Addition," ACL 2024, arXiv 2312.06681. (First author later listed on arXiv as Nina Panickssery.)
 - Wu, Arora, Geiger et al. (2025), "AxBench: Steering LLMs? Even Simple Baselines Outperform Sparse Autoencoders," arXiv 2501.17148.
-- Aidakhmetov, Crisostomi et al. (2026), "Steering Vectors are an Adversarial Attack Surface," arXiv 2606.05958.
-- Rimsky et al. (2024), "Steering Llama 2 via Contrastive Activation Addition."
-- Lieberum et al. (2024), "Gemma Scope," arXiv 2408.05147.
+- Aidakhmetov, Crisostomi, Mencattini, Minut, Masi, Rodolà (2026), "Steering Vectors are an Adversarial Attack Surface," Findings of EMNLP 2026, arXiv 2606.05958.
+- Lieberum et al. (2024), "Gemma Scope: Open Sparse Autoencoders Everywhere All At Once on Gemma 2," arXiv 2408.05147.
+- Wang and Shu (2023), "Trojan Activation Attack: Red-Teaming Large Language Models using Activation Steering for Safety-Alignment," arXiv 2311.09433. An earlier trojan steering-vector attack, aimed at truthfulness and toxicity.
+- "Steering for Safety, Hijacking for Profit: Trojan Threats in the LLM Activation Steering Supply Chain," arXiv 2610.35043. Studies steering plugins that secretly promote brands; the closest published work to this repo's misuse example.
